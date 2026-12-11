@@ -9,6 +9,62 @@ import pandas as pd
 import streamlit as st
 import plotly.express as px
 
+
+# ==========================================
+# PAGE CONFIGURATION
+# ==========================================
+
+st.set_page_config(
+    page_title="ORION | Pricing Intelligence",
+    page_icon="🌌",
+    layout="wide"
+)
+
+DB_PATH = Path(__file__).resolve().parent / "orion.db"
+
+
+# ==========================================
+# DATABASE INITIALIZATION
+# ==========================================
+
+@st.cache_resource
+def initialize_database():
+
+    project_dir = DB_PATH.parent
+
+    for script in [
+        "init_db.py",
+        "generate_data.py"
+    ]:
+
+        subprocess.run(
+            [
+                sys.executable,
+                str(project_dir / script)
+            ],
+            cwd=project_dir,
+            check=True
+        )
+
+    return True
+
+
+try:
+
+    with st.spinner("Initializing ORION database..."):
+
+        initialize_database()
+
+except (OSError, subprocess.CalledProcessError):
+
+    st.error("Unable to initialize ORION database.")
+    st.stop()
+
+
+# ==========================================
+# IMPORT ORION ENGINES
+# ==========================================
+
 from booking_pace import (
     get_pickup,
     compare_booking_pace
@@ -30,66 +86,8 @@ from scenario_simulator import (
     sensitivity_analysis
 )
 
-
-# ==========================================
-# PAGE CONFIGURATION
-# ==========================================
-
-st.set_page_config(
-    page_title="ORION | Pricing Intelligence",
-    page_icon="🌌",
-    layout="wide"
-)
-
-DB_PATH = Path(__file__).resolve().parent / "orion.db"
-
 END_DATE = AS_OF_DATE + timedelta(days=89)
 
-
-# ==========================================
-# DATABASE INITIALIZATION
-# ==========================================
-
-@st.cache_resource
-def initialize_database():
-
-    if not DB_PATH.is_file():
-
-        project_dir = DB_PATH.parent
-
-        try:
-
-            for script in [
-                "init_db.py",
-                "generate_data.py"
-            ]:
-
-                subprocess.run(
-                    [
-                        sys.executable,
-                        str(project_dir / script)
-                    ],
-                    cwd=project_dir,
-                    check=True
-                )
-
-        except (OSError, subprocess.CalledProcessError):
-
-            DB_PATH.unlink(missing_ok=True)
-
-            raise
-
-    return True
-
-
-try:
-
-    initialize_database()
-
-except (OSError, subprocess.CalledProcessError):
-
-    st.error("Unable to initialize ORION database.")
-    st.stop()
 
 
 # ==========================================
