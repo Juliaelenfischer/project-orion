@@ -1,6 +1,8 @@
 
 import sys
+import sqlite3
 import subprocess
+import logging
 
 from pathlib import Path
 from datetime import timedelta
@@ -20,7 +22,8 @@ st.set_page_config(
     layout="wide"
 )
 
-DB_PATH = Path(__file__).resolve().parent / "orion.db"
+PROJECT_DIR = Path(__file__).resolve().parent
+DB_PATH = PROJECT_DIR / "orion.db"
 
 
 # ==========================================
@@ -30,8 +33,6 @@ DB_PATH = Path(__file__).resolve().parent / "orion.db"
 @st.cache_resource
 def initialize_database():
 
-    project_dir = DB_PATH.parent
-
     for script in [
         "init_db.py",
         "generate_data.py"
@@ -40,10 +41,26 @@ def initialize_database():
         subprocess.run(
             [
                 sys.executable,
-                str(project_dir / script)
+                str(PROJECT_DIR / script)
             ],
-            cwd=project_dir,
+            cwd=PROJECT_DIR,
             check=True
+        )
+
+    with sqlite3.connect(DB_PATH) as connection:
+
+        dates = connection.execute(
+            "SELECT COUNT(*) FROM stay_dates"
+        ).fetchone()[0]
+
+        bookings = connection.execute(
+            "SELECT COUNT(*) FROM bookings"
+        ).fetchone()[0]
+
+    if dates == 0 or bookings == 0:
+
+        raise RuntimeError(
+            "ORION database contains no simulation data."
         )
 
     return True
@@ -55,9 +72,17 @@ try:
 
         initialize_database()
 
-except (OSError, subprocess.CalledProcessError):
+except Exception:
 
-    st.error("Unable to initialize ORION database.")
+    logging.exception(
+        "ORION database initialization failed"
+    )
+
+    st.error(
+        "Unable to initialize ORION database. "
+        "Please check the application logs."
+    )
+
     st.stop()
 
 
@@ -89,7 +114,6 @@ from scenario_simulator import (
 END_DATE = AS_OF_DATE + timedelta(days=89)
 
 
-
 # ==========================================
 # LOAD AND CACHE FORECAST
 # ==========================================
@@ -117,14 +141,27 @@ def load_pace(stay_date):
     return compare_booking_pace(stay_date)
 
 
-with st.spinner("Training ORION predictive models..."):
+try:
 
-    (
-        full_forecast,
-        demand_metrics,
-        revenue_metrics,
-        validation
-    ) = load_forecast()
+    with st.spinner("Training ORION predictive models..."):
+
+        (
+            full_forecast,
+            demand_metrics,
+            revenue_metrics,
+            validation
+        ) = load_forecast()
+
+except Exception:
+
+    logging.exception("ORION forecast failed")
+
+    st.error(
+        "Unable to generate the forecast. "
+        "Please check the application logs."
+    )
+
+    st.stop()
 
 
 # ==========================================
@@ -186,12 +223,42 @@ def download_report(data, filename):
     )
 
 
+CHART_LABELS = {
+    "otb_rooms": "On The Books",
+    "stly_rooms": "Same Time Last Year",
+    "forecast_rooms": "Forecast Rooms",
+    "capacity": "Hotel Capacity",
+    "actual_rooms": "Actual Rooms",
+    "otb_revenue": "On The Books Revenue",
+    "forecast_revenue": "Forecast Revenue",
+    "scenario_revenue": "Scenario Revenue",
+    "actual_revenue": "Actual Revenue",
+    "estimated_new_adr": "Base New ADR",
+    "scenario_new_adr": "Recommended New ADR"
+}
+
+
 def line_chart(data, x, y, labels=None):
 
+    chart_data = data.rename(
+        columns=CHART_LABELS
+    )
+
+    if isinstance(y, list):
+
+        chart_y = [
+            CHART_LABELS.get(column, column)
+            for column in y
+        ]
+
+    else:
+
+        chart_y = CHART_LABELS.get(y, y)
+
     fig = px.line(
-        data,
+        chart_data,
         x=x,
-        y=y,
+        y=chart_y,
         labels=labels or {},
         color_discrete_sequence=[
             "#a78bfa",
@@ -315,13 +382,14 @@ optimized_summary = summarize_scenario(
     optimized
 )
 
-st.title("ORION | Forecasting & Pricing Intelligence")
+st.title(
+    "ORION | Forecasting & Pricing Intelligence"
+)
 
 st.caption(
     "Hotel Demand Forecasting · Revenue Optimization "
     "· Synthetic Data"
 )
-
 
 grid = st.grid(
     4,
@@ -353,7 +421,6 @@ grid.metric(
     delta=f"{optimized_summary['uplift_pct']:+.2f}%",
     border=True
 )
-
 
 st.divider()
 
@@ -494,10 +561,17 @@ elif page == "Booking Pace":
         f"{current['rooms_variance']:+.0f}"
     )
 
+    chart_data = pace.rename(
+        columns=CHART_LABELS
+    )
+
     fig = px.line(
-        pace,
+        chart_data,
         x="lead_days",
-        y=["otb_rooms", "stly_rooms"],
+        y=[
+            "On The Books",
+            "Same Time Last Year"
+        ],
         labels={
             "lead_days": "Days before arrival",
             "value": "Room nights",
